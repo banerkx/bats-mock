@@ -4,13 +4,17 @@
 
 - [bats-mock](#bats-mock)
   - [Installation](#installation)
-    - [git](#git)
+    - [Git](#git)
     - [npm](#npm)
   - [Usage](#usage)
     - [Stubbing](#stubbing)
     - [Unstubbing](#unstubbing)
   - [How it works](#how-it-works)
     - [Caveat](#caveat)
+    - [Advanced usage](#advanced-usage)
+      - [Matching arguments](#matching-arguments)
+      - [Repeated calls](#repeated-calls)
+      - [Calling functions](#calling-functions)
   - [Credits](#credits)
 
 <!-- END doctoc generated TOC please keep comment here to allow auto update -->
@@ -39,7 +43,7 @@ git subtree add --prefix test/helpers/bats-mock https://github.com/jasonkarns/ba
 then in `test/test_helper.bash`:
 
 ```bats
-load helpers/bats-mock/stub
+load helpers/bats-mock/load
 ```
 
 ### npm
@@ -54,12 +58,12 @@ npm install --save-dev bats-mock
 then in `test/test_helper.bash`:
 
 ```bats
-load ../node_modules/bats-mock/stub
+load ../node_modules/bats-mock/load
 ```
 
 ## Usage
 
-After loading `bats-mock/stub` you have two new functions defined:
+After loading `bats-mock/load` you have two new functions defined:
 
 - `stub`: for creating new stubs,
   along with a plan with expected args and the results to return when called.
@@ -130,6 +134,10 @@ Once the test case is done,
 you should call `unstub <program>` in order to clean up the temporary files,
 and make a final check that all the plans have been met for the stub.
 
+Each test keeps its stubs in its own `BATS_TEST_TMPDIR`.
+A stub created in `setup_file` lives outside any one test,
+so unstub it in `teardown_file`, not in a test.
+
 ## How it works
 
 Under the covers, `bats-mock` uses three scripts to manage the stubbed programs/functions.
@@ -150,6 +158,60 @@ The `${program}-stub-[plan|run]` files are both in `${BATS_MOCK_TMPDIR}`.
 If you stub functions, make sure to unset them,
 or the stub script won't be called,
 as the function will shadow the binstub script on the `PATH`.
+
+### Advanced usage
+
+#### Matching arguments
+
+Expected arguments are split into words using shell quoting rules,
+so quote an argument that contains spaces:
+
+```bats
+stub date "-d '2025-10-25 10:00:00 +0000' +%s : echo 1761386400"
+```
+
+Each word is matched against one argument,
+first as a glob pattern (`*`, `?`, `[...]`), then as literal text:
+
+```bats
+stub curl "-o * http://example.com/* : true"   # globs
+stub aws "--query Snapshots[*].StartTime : true"   # matches the literal text too
+```
+
+The expected arguments are evaluated when the stub is called,
+so `$var`, `$(command)` and backticks are expanded.
+Quote or escape them to match them literally.
+
+Arguments beyond the last expected one are ignored,
+and a plan line without expected arguments matches any call.
+
+#### Repeated calls
+
+Each plan line of `stub` matches exactly one call, in order.
+To allow calls in any order and any number of times, use `stub_repeated`:
+
+```bats
+stub_repeated uname '-s : echo Linux' '-m : echo x86_64'
+```
+
+Each call runs the first plan line that matches.
+A call that matches no line exits with status 127,
+and `unstub` fails if there were fewer calls than plan lines.
+
+#### Calling functions
+
+A plan's command runs in the stub's own process,
+so a function it calls must be exported with `export -f`.
+Pass `"$@"` to forward the arguments intact:
+
+```bats
+my_date() {
+  echo "called with: $*"
+}
+export -f my_date
+
+stub date '-r 222 : my_date "$@"'
+```
 
 ## Credits
 
